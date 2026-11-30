@@ -1,43 +1,44 @@
-name: Automated Security Testing Gatekeeper
+# .github/workflows/security.yml
+name: security
 
-on: [push, pull_request]
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  schedule:
+    - cron: "0 6 * * 1" # weekly: new advisories arrive without a code change
+
+permissions:
+  contents: read # least privilege for the job token
 
 jobs:
-  security-scans:
+  security:
     runs-on: ubuntu-latest
     steps:
-      - name: Copy Code From Repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          fetch-depth: 0
+          fetch-depth: 0 # full history for Gitleaks
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: "20"
-          cache: "npm"
+          node-version: 22
+          cache: npm
 
-      - name: Install Node Dependencies
-        run: npm ci
+      - run: npm ci # installs exact versions from package-lock.json
 
-      # 1. SECRET DETECTION: Checks commits/files for exposed secrets or credentials
-      - name: Run Secret Scanner
-        uses: trufflesecurity/trufflehog@main
-        continue-on-error: true
-        with:
-          path: ./
+      - name: Secrets (Gitleaks), any finding fails #any finding fails as hardcode secrets can lead to major incidents
+        uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2.3.9
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      # 2. SUPPLY CHAIN SCAN (SCA): Checks Node dependencies/lockfile for known CVEs
-      - name: Run Dependency Scanner
-        uses: aquasecurity/trivy-action@master
-        with:
-          scan-type: "fs"
-          scan-ref: "."
-          format: "table"
-          severity: "CRITICAL,HIGH"
+      - name: SAST gate (ESLint), rules set to "error" fail, "warn" does not
+        run: npx eslint .
 
-      # 3. STATIC ANALYSIS (SAST): Scans Node.js/Express codebase for security issues
-      - name: Run Code Analyzer (Semgrep)
+      - name: SCA gate (npm audit), high and critical in runtime deps fail
+        run: npm audit --audit-level=high --omit=dev
+
+      - name: Custom security tests
         run: |
-          pip install semgrep
-          semgrep scan --config=auto
+          npm run seed
+          node --test tests/security/*.test.js

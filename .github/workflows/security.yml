@@ -1,4 +1,3 @@
-# .github/workflows/security.yml
 name: security
 
 on:
@@ -27,15 +26,17 @@ jobs:
 
       - run: npm ci # installs exact versions from package-lock.json
 
-      - name: Secrets (Gitleaks), any finding fails #any finding fails as hardcode secrets can lead to major incidents
+      - name: "Secrets (Gitleaks): any finding fails"
         uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2.3.9
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: SAST gate (ESLint), rules set to "error" fail, "warn" does not
-        run: npx eslint .
+      - name: "SAST gate (Semgrep): Express/Node security rules"
+        run: |
+          pip install --quiet semgrep
+          semgrep scan --config p/expressjs --error
 
-      - name: SCA gate (npm audit), high and critical in runtime deps fail
+      - name: "SCA gate (npm audit): high and critical in runtime deps fail"
         run: npm audit --audit-level=high --omit=dev
 
       - name: Custom security tests

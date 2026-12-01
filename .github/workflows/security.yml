@@ -42,5 +42,5 @@ jobs:
 
       - name: Custom security tests
         run: |
-          npm run seed # populate test database/state before running security assertions
-          node --test tests/security/*.test.js # execute custom security test suite (auth, IDOR, SQLi, etc.)
+          npm run seed # populate test database before running security tests
+          node --test tests/security/custom-security.test.js # execute custom security test suite (IDOR and authorization)

@@ -10,7 +10,7 @@ permissions:
   contents: read # least privilege for the job token
 jobs:
   security:
-    runs-on: ubuntu-latest # clean Linux runner environment per job
+    runs-on: ubuntu-latest # clean Linux  environment per job
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -20,32 +20,63 @@ jobs:
           node-version: 22 # pin Node.js runtime version for reproducible builds
           cache: npm
       - run: npm ci # install exact package-lock.json versions for reproducible builds
+
       - name: "Secrets (Gitleaks): any finding fails"
         id: gitleaks
         continue-on-error: true # allow remaining scans to run and collect full evidence before enforcing the gate
         uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2.3.9
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }} # pass job token for repository context
+          GITLEAKS_ENABLE_UPLOAD_ARTIFACT: "false" # disable internal upload to manage explicit SARIF artifact upload below
+          GITLEAKS_ARGS: "--report-format sarif --report-path gitleaks-results.sarif" # write SARIF report to disk for artifact upload
+      - name: Upload Gitleaks report
+        if: always() # upload Gitleaks SARIF report even when secrets are found
+        uses: actions/upload-artifact@v4
+        with:
+          name: gitleaks-results
+          path: gitleaks-results.sarif
+
       - name: "SAST gate (Semgrep): Express/Node security rules"
         id: sast
         continue-on-error: true # allow SCA and custom tests to run so all findings are reported
         run: |
           pip install --quiet semgrep # install Semgrep CLI quietly in workflow runner
-          semgrep scan --config p/expressjs --error # run Express security rules; exit 1 on blocking findings
+          semgrep scan --config p/expressjs --error --sarif --output semgrep-results.sarif
+      - name: Upload Semgrep report
+        if: always() # upload SAST report even when Semgrep finds blocking issues
+        uses: actions/upload-artifact@v4
+        with:
+          name: semgrep-results
+          path: semgrep-results.sarif
+
       - name: "SCA gate (npm audit): high and critical in runtime deps fail"
         id: sca
         continue-on-error: true # allow custom security tests to run before evaluating final job status
-        run: npm audit --audit-level=high --omit=dev # fail on high/critical CVEs in production dependencies only
+        run: npm audit --audit-level=high --omit=dev --json > npm-audit-report.json # save dependency audit report and exit 1 on high/critical CVEs
+      - name: Upload npm audit report
+        if: always() # upload SCA report even when high or critical vulnerabilities are found
+        uses: actions/upload-artifact@v4
+        with:
+          name: npm-audit-report
+          path: npm-audit-report.json
+
       - name: Custom security tests
         id: custom_tests
-        continue-on-error: true # record test outcome so the final gate enforces failure after all checks finish
+        continue-on-error: true 
         run: |
           npm run seed # populate test database before running security tests
-          node --test tests/security/custom-security.test.js # execute custom security test suite (IDOR and authorization)
+          node --test --test-reporter=tap --test-reporter-destination=custom-tests-report.tap tests/security/custom-security.test.js # save TAP test output and run custom security suite
+      - name: Upload custom test report
+        if: always() # upload runtime test report even when custom security assertions fail
+        uses: actions/upload-artifact@v4
+        with:
+          name: custom-tests-report
+          path: custom-tests-report.tap
+
       - name: Enforce security gate
-        if: | #if statements to fail if any findings from the tools block the gate
-          steps.gitleaks.outcome == 'failure' || 
-          steps.sast.outcome == 'failure' || 
+        if: | # if statements to fail if any findings from the tools block the gate
+          steps.gitleaks.outcome == 'failure' ||
+          steps.sast.outcome == 'failure' ||
           steps.sca.outcome == 'failure' ||
           steps.custom_tests.outcome == 'failure'
         run: exit 1 # block the build once all scan reports and test outcomes have been collected

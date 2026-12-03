@@ -1,16 +1,13 @@
 name: security
-
 on:
   pull_request:
     branches: [main] # run checks on pull requests targeting main
   push:
     branches: [main] # run checks on every commit pushed to main
   schedule:
-    - cron: "0 6 * * 1" # weekly (Mondays 06:00 UTC): catch new dependency advisories without code changes
-
+    - cron: "0 6 * * 1"
 permissions:
   contents: read # least privilege for the job token
-
 jobs:
   security:
     runs-on: ubuntu-latest # clean Linux runner environment per job
@@ -18,30 +15,37 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           fetch-depth: 0 # full Git history so Gitleaks can scan past commits for leaked secrets
-
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22 # pin Node.js runtime version for reproducible builds
-          cache: npm 
-
-      - run: npm ci # install exact package-lock.json versions for  builds
-
+          cache: npm
+      - run: npm ci # install exact package-lock.json versions for reproducible builds
       - name: "Secrets (Gitleaks): any finding fails"
+        id: gitleaks
+        continue-on-error: true # allow remaining scans to run and collect full evidence before enforcing the gate
         uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2.3.9
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }} # pass job token for repository context
-
       - name: "SAST gate (Semgrep): Express/Node security rules"
-        continue-on-error: true # temporary added to let SCA and custom tests run
+        id: sast
+        continue-on-error: true # allow SCA and custom tests to run so all findings are reported
         run: |
           pip install --quiet semgrep # install Semgrep CLI quietly in workflow runner
           semgrep scan --config p/expressjs --error # run Express security rules; exit 1 on blocking findings
-
       - name: "SCA gate (npm audit): high and critical in runtime deps fail"
-        continue-on-error: true # temporary added to custom tests run
+        id: sca
+        continue-on-error: true # allow custom security tests to run before evaluating final job status
         run: npm audit --audit-level=high --omit=dev # fail on high/critical CVEs in production dependencies only
-
       - name: Custom security tests
+        id: custom_tests
+        continue-on-error: true # record test outcome so the final gate enforces failure after all checks finish
         run: |
           npm run seed # populate test database before running security tests
           node --test tests/security/custom-security.test.js # execute custom security test suite (IDOR and authorization)
+      - name: Enforce security gate
+        if: | #if statements to fail if any findings from the tools block the gate
+          steps.gitleaks.outcome == 'failure' || 
+          steps.sast.outcome == 'failure' || 
+          steps.sca.outcome == 'failure' ||
+          steps.custom_tests.outcome == 'failure'
+        run: exit 1 # block the build once all scan reports and test outcomes have been collected

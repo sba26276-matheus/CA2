@@ -18,7 +18,10 @@ const Database = require('better-sqlite3');
 
 const app = express();
 const db = new Database(path.join(__dirname, 'expenses.db'));
-const JWT_SECRET = 'meridian-dev-key';
+const JWT_SECRET = process.env.JWT_SECRET; //reading secret from environment variable instead using hardcoded value
+if (!JWT_SECRET) {
+  throw new Error('JWT_SECRET environment variable is required');
+}
 
 app.set('view engine', 'ejs');
 app.set('views', path.join(__dirname, 'views'));
@@ -103,9 +106,6 @@ app.get('/admin/users', (req, res) => {
 });
 
 app.get('/go', (req, res) => res.redirect(req.query.next || '/'));
-
-app.get('/debug/config', (req, res) =>
-  res.json({ jwtSecret: JWT_SECRET, db: path.join(__dirname, 'expenses.db'), node: process.version }));
 
 if (require.main === module) {
   app.listen(3000, '127.0.0.1', () =>

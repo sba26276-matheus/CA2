@@ -23,31 +23,23 @@ jobs:
 
       - name: "Secrets (Gitleaks): any finding fails"
         id: gitleaks
-        continue-on-error: true # allow remaining scans to run and collect full evidence before enforcing the gate
+        continue-on-error: true # allow remaining scans to run and collect evidence before enforcing the gate
         uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2.3.9
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }} # pass job token for repository context
-          GITLEAKS_ENABLE_UPLOAD_ARTIFACT: "false" # disable internal upload to manage explicit SARIF artifact upload below
-          GITLEAKS_ARGS: "--report-format sarif --report-path gitleaks-results.sarif" # write SARIF report to disk for artifact upload
-      - name: Upload Gitleaks report
-        if: always() # upload Gitleaks SARIF report even when secrets are found
-        uses: actions/upload-artifact@v4
-        with:
-          name: gitleaks-results
-          path: gitleaks-results.sarif
 
       - name: "SAST gate (Semgrep): Express/Node security rules"
         id: sast
         continue-on-error: true # allow SCA and custom tests to run so all findings are reported
         run: |
           pip install --quiet semgrep # install Semgrep CLI quietly in workflow runner
-          semgrep scan --config p/expressjs --error --sarif --output semgrep-results.sarif
+          semgrep scan --config p/expressjs --error --json --json-output=semgrep-results.json
       - name: Upload Semgrep report
-        if: always() # upload SAST report even when Semgrep finds blocking issues
+        if: always() # upload SAST report even when Semgrep finds blocking code lines
         uses: actions/upload-artifact@v4
         with:
           name: semgrep-results
-          path: semgrep-results.sarif
+          path: semgrep-results.json
 
       - name: "SCA gate (npm audit): high and critical in runtime deps fail"
         id: sca

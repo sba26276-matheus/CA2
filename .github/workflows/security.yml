@@ -72,3 +72,28 @@ jobs:
           steps.sca.outcome == 'failure' ||
           steps.custom_tests.outcome == 'failure'
         run: exit 1 # block the build once all scan reports and test outcomes have been collected
+
+      - name: Generate dashboard
+        if: always() # Run even if an earlier security gate fails so the dashboard still updates
+        env:
+          GITLEAKS_STATUS: ${{ steps.gitleaks.outcome }} # Capture Gitleaks step result
+          SEMGREP_STATUS: ${{ steps.sast.outcome }} # Capture Semgrep step result
+          SCA_STATUS: ${{ steps.sca.outcome }} # Capture npm audit step result
+          CUSTOM_TESTS_STATUS: ${{ steps.custom_tests.outcome }} # Capture custom tests step result
+        run: |
+          # Build a compact Markdown summary table from scan outcomes
+          cat <<EOF > SECURITY_DASHBOARD.md
+          # Security Dashboard
+
+          | Check | Status | Notes |
+          | --- | --- | --- |
+          | Gitleaks | ${GITLEAKS_STATUS} | Secrets & History scan |
+          | Semgrep | ${SEMGREP_STATUS} | Static Analysis Scan |
+          | npm audit | ${SCA_STATUS} | Dependency Vulnerabilities Scan |
+          | Runtime tests | ${CUSTOM_TESTS_STATUS} | Authorisation and ownership tests |
+
+          Last run: $(date -u +"%Y-%m-%d %H:%M UTC")
+          EOF
+
+          # Also show the same Markdown table on the GitHub Actions run page
+          cat SECURITY_DASHBOARD.md >> "$GITHUB_STEP_SUMMARY"
